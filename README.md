@@ -20,3 +20,7 @@ The app works fully offline. This API only powers the optional features, both of
 - [Website](https://jumprope.hassandev.me)
 - [Mobile App](https://github.com/hassanaziz0012/jumprope-app)
 - [Landing Page](https://github.com/hassanaziz0012/jumprope-landing-page)
+
+## Author
+
+Built by [Hassan Aziz](https://hassandev.me).
