@@ -40,6 +40,6 @@ def sync_user_profile(db: Session, user_data):
     db.refresh(user)
     return user
 
-def get_obj_hash(sync_token: str, local_id: int) -> str:
+def get_obj_hash(sync_token: str, local_id: int | str) -> str:
     hash_input = f"{sync_token}{local_id}"
     return hashlib.sha256(hash_input.encode('utf-8')).hexdigest()

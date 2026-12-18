@@ -77,22 +77,17 @@ def sync_rest_days(request: SyncRestDaysRequest, db: Session = Depends(get_db)):
     logger.info("Received sync rest-days request")
     user = sync_user_profile(db, request.user)
     
-    for rd_data in request.data:
-        obj_hash = get_obj_hash(user.sync_token, rd_data.id)
-        rd = db.query(RestDay).filter(
-            RestDay.sync_id == obj_hash
-        ).first()
-        
-        rd_dict = rd_data.model_dump()
-        rd_dict.pop('id', None)
-        
-        if rd:
-            for key, value in rd_dict.items():
-                setattr(rd, key, value)
-        else:
-            rd = RestDay(**rd_dict, user_sync_token=user.sync_token, sync_id=obj_hash)
-            db.add(rd)
-            
+    # The app sends rest days as dates with no id, so a user's date is the identity
+    dates = {rd_data.date for rd_data in request.data}
+    existing = {
+        row.date for row in db.query(RestDay.date).filter(
+            RestDay.user_sync_token == user.sync_token,
+            RestDay.date.in_(dates)
+        )
+    }
+    for date in sorted(dates - existing):
+        db.add(RestDay(date=date, user_sync_token=user.sync_token, sync_id=get_obj_hash(user.sync_token, date)))
+
     db.commit()
     
     return {"status": "success"}
