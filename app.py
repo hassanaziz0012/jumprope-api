@@ -25,14 +25,17 @@ app = FastAPI(
     version="0.1.0",
 )
 
-admin = Admin(app, engine)
-admin.add_view(WorkoutAdmin)
-admin.add_view(GoalAdmin)
-admin.add_view(ChartAdmin)
-admin.add_view(UserProfileAdmin)
-admin.add_view(RestDayAdmin)
-admin.add_view(ConversationAdmin)
-admin.add_view(ConversationMessageAdmin)
+# The admin panel has no login and exposes user data, so it is only mounted when
+# explicitly enabled (local use). Never set ENABLE_ADMIN on a public deployment.
+if os.getenv("ENABLE_ADMIN") == "1":
+    admin = Admin(app, engine)
+    admin.add_view(WorkoutAdmin)
+    admin.add_view(GoalAdmin)
+    admin.add_view(ChartAdmin)
+    admin.add_view(UserProfileAdmin)
+    admin.add_view(RestDayAdmin)
+    admin.add_view(ConversationAdmin)
+    admin.add_view(ConversationMessageAdmin)
 
 app.include_router(auth.router, prefix="/auth", tags=["Auth"])
 app.include_router(ai.router, tags=["AI Agent"])
