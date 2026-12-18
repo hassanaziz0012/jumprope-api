@@ -79,6 +79,12 @@ class SyncRestDaysRequest(BaseModel):
     user: UserProfileSchema
     data: List[RestDaySchema]
 
+class SyncDeletionsRequest(BaseModel):
+    # Workouts and charts by the app's local id, rest days by date
+    workouts: List[int] = []
+    charts: List[int] = []
+    rest_days: List[str] = []
+
 class SyncChartsRequest(BaseModel):
     user: UserProfileSchema
     data: List[ChartSchema]

@@ -14,6 +14,7 @@ from schemas import (
     SyncGoalsRequest,
     SyncRestDaysRequest,
     SyncChartsRequest,
+    SyncDeletionsRequest,
     UserProfileSchema
 )
 from models.weekly_digest import WeeklyDigest
@@ -121,6 +122,33 @@ def sync_charts(request: SyncChartsRequest, db: Session = Depends(get_db)):
 def sync_user(request: UserProfileSchema, db: Session = Depends(get_db)):
     logger.info("Received sync user request")
     user = sync_user_profile(db, request)
+    return {"status": "success"}
+
+@router.post("/deletions")
+def sync_deletions(
+    request: SyncDeletionsRequest,
+    sync_token: str = Depends(get_sync_token),
+    db: Session = Depends(get_db),
+):
+    """Removes the server copies of records deleted on the phone. Safe to repeat."""
+    logger.info("Received sync deletions request")
+    if not db.query(UserProfile.id).filter(UserProfile.sync_token == sync_token).first():
+        raise HTTPException(status_code=404, detail="User account not found")
+
+    targets = (
+        (Workout, Workout.sync_id, [get_obj_hash(sync_token, i) for i in request.workouts]),
+        (Chart, Chart.sync_id, [get_obj_hash(sync_token, i) for i in request.charts]),
+        (RestDay, RestDay.date, request.rest_days),
+    )
+    for model, column, values in targets:
+        if values:
+            # The owner filter is what stops one account deleting another's rows
+            db.query(model).filter(
+                model.user_sync_token == sync_token, column.in_(values)
+            ).delete(synchronize_session=False)
+
+    db.commit()
+
     return {"status": "success"}
 
 @router.delete("/delete-user-data")

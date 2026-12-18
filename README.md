@@ -6,7 +6,7 @@ Website: [jumprope.hassandev.me](https://jumprope.hassandev.me) · API: [jumprop
 
 The app works fully offline. This API only powers the optional features, both off by default:
 
-- **Cloud Sync** (`routes/sync.py`, `routes/auth.py`): account sign-up and backup of your workouts, goals, and streaks.
+- **Cloud Sync** (`routes/sync.py`, `routes/auth.py`): account sign-up and an upload-only copy of your workouts, goals, rest days, and charts. It cannot restore them to a phone.
 - **AI Training Coach** (`routes/ai.py`, `routes/conversations.py`): personalized coaching chats and the weekly digest.
 
 ## Tech Stack
