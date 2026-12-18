@@ -59,7 +59,7 @@ def sign_up(request: SignUpRequest, db: Session = Depends(get_db)):
     # Check if account already exists with this email
     existing_user = db.query(UserProfile).filter(UserProfile.email == email_clean).first()
     if existing_user:
-        logger.info(f"Sign up failed: email {email_clean} already registered.")
+        logger.info("Sign up failed: email already registered.")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="An account with this email address already exists. Please sign in instead."
@@ -82,7 +82,7 @@ def sign_up(request: SignUpRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(new_user)
 
-    logger.info(f"User signed up successfully: {email_clean}")
+    logger.info(f"User signed up successfully: user {new_user.id}")
 
     return AuthResponse(
         status="success",
@@ -103,20 +103,20 @@ def sign_in(request: SignInRequest, db: Session = Depends(get_db)):
 
     user = db.query(UserProfile).filter(UserProfile.email == email_clean).first()
     if not user or not user.password_hash or not user.password_salt:
-        logger.info(f"Sign in attempt failed for email: {email_clean}")
+        logger.info("Sign in attempt failed: unknown account.")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password."
         )
 
     if not verify_password(request.password, user.password_hash, user.password_salt):
-        logger.info(f"Sign in attempt failed (invalid password) for email: {email_clean}")
+        logger.info(f"Sign in attempt failed (invalid password) for user {user.id}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password."
         )
 
-    logger.info(f"User signed in successfully: {email_clean}")
+    logger.info(f"User signed in successfully: user {user.id}")
 
     return AuthResponse(
         status="success",
@@ -155,7 +155,7 @@ def change_password(request: ChangePasswordRequest, db: Session = Depends(get_db
         )
 
     if not verify_password(request.current_password, user.password_hash, user.password_salt):
-        logger.info(f"Password change failed (incorrect current password) for email: {email_clean}")
+        logger.info(f"Password change failed (incorrect current password) for user {user.id}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect current password."
@@ -166,7 +166,7 @@ def change_password(request: ChangePasswordRequest, db: Session = Depends(get_db
     user.password_salt = new_salt
 
     db.commit()
-    logger.info(f"Password updated successfully for email: {email_clean}")
+    logger.info(f"Password updated successfully for user {user.id}")
 
     return {"status": "success", "message": "Password updated successfully."}
 

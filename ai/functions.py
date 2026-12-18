@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, date
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -7,6 +8,10 @@ from models.goal import Goal
 from models.rest_day import RestDay
 from models.chart import Chart
 from typing import Dict, Any, List
+
+def _tool_error(e: Exception) -> Dict[str, Any]:
+    logging.getLogger().error(f"Agent tool failed: {type(e).__name__}")
+    return {"error": "The tool could not complete the request. Check the arguments."}
 
 def get_db_session() -> Session:
     return SessionLocal()
@@ -33,7 +38,7 @@ def get_workouts(user_sync_token: str, date_from: str, date_to: str) -> Dict[str
         ]
         return {"workouts": result}
     except Exception as e:
-        return {"error": str(e)}
+        return _tool_error(e)
     finally:
         db.close()
 
@@ -56,7 +61,7 @@ def get_workout_details(user_sync_token: str, workout_id: str) -> Dict[str, Any]
             }
         return {"error": "Workout not found"}
     except Exception as e:
-        return {"error": str(e)}
+        return _tool_error(e)
     finally:
         db.close()
 
@@ -130,7 +135,7 @@ def get_streaks(user_sync_token: str) -> Dict[str, Any]:
             "rest_days": [r[0] for r in rest_days]
         }
     except Exception as e:
-        return {"error": str(e)}
+        return _tool_error(e)
     finally:
         db.close()
 
@@ -179,7 +184,7 @@ def get_goals(user_sync_token: str) -> Dict[str, Any]:
 
         return {"goals": result}
     except Exception as e:
-        return {"error": str(e)}
+        return _tool_error(e)
     finally:
         db.close()
 
@@ -215,7 +220,7 @@ def get_chart_data(user_sync_token: str, metric: str, chart_type: str, time_rang
             "data": data_points
         }
     except Exception as e:
-        return {"error": str(e)}
+        return _tool_error(e)
     finally:
         db.close()
 
@@ -238,7 +243,6 @@ def create_workout(
             dt = datetime.now()
             
         return {
-            "user_sync_token": user_sync_token,
             "date": dt.isoformat(),
             "duration": duration,
             "total_skips": total_skips,
@@ -250,16 +254,15 @@ def create_workout(
             "notes": notes
         }
     except Exception as e:
-        return {"error": str(e)}
+        return _tool_error(e)
 
 def mark_rest_day(user_sync_token: str, date: str) -> Dict[str, Any]:
     try:
         return {
-            "user_sync_token": user_sync_token,
             "date": date
         }
     except Exception as e:
-        return {"error": str(e)}
+        return _tool_error(e)
 
 def set_goal(user_sync_token: str, name: str, value: float) -> Dict[str, Any]:
     try:
@@ -273,9 +276,8 @@ def set_goal(user_sync_token: str, name: str, value: float) -> Dict[str, Any]:
             return {"error": f"Invalid goal name. Must be one of: {', '.join(valid_goals)}"}
             
         return {
-            "user_sync_token": user_sync_token,
             "updated_goal": name,
             "new_value": value
         }
     except Exception as e:
-        return {"error": str(e)}
+        return _tool_error(e)

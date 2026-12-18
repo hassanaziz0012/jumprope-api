@@ -13,6 +13,9 @@ def setup_logger():
     # logging.getLogger().addHandler(handler)
     logger = logging.getLogger()
     logger.setLevel(logging.INFO)
+    # These log request URLs at INFO
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     
     # Configure standard console logging to stdout
     if not any(isinstance(h, logging.StreamHandler) for h in logger.handlers):

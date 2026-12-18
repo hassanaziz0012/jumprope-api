@@ -11,6 +11,7 @@ from ai.prompts import WEEKLY_DIGEST_PROMPT
 from models.user_profile import UserProfile
 from models.weekly_digest import WeeklyDigest
 from models.conversation import Conversation
+from auth_token import get_sync_token
 from utils import logger
 
 router = APIRouter()
@@ -27,12 +28,19 @@ class AskAgentRequest(BaseModel):
 
 @router.post("/ask-agent")
 async def ask_agent_endpoint(request: AskAgentRequest, db: Session = Depends(get_db)):
-    logger.info("Received ask-agent request", extra={"sync_token": request.sync_token, "conversation_id": request.conversation_id})
+    logger.info("Received ask-agent request")
     user = db.query(UserProfile).filter(UserProfile.sync_token == request.sync_token).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
         
-    if not request.conversation_id:
+    if request.conversation_id:
+        owned = db.query(Conversation.id).filter(
+            Conversation.id == request.conversation_id,
+            Conversation.user_sync_token == user.sync_token
+        ).first()
+        if not owned:
+            raise HTTPException(status_code=403, detail="Conversation not found or unauthorized")
+    else:
         today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
         daily_conversations_count = (
             db.query(Conversation)
@@ -62,7 +70,7 @@ async def ask_agent_endpoint(request: AskAgentRequest, db: Session = Depends(get
             ):
                 yield update
         except Exception as e:
-            print(f"Error generating response: {e}")
+            logger.error(f"Error generating response: {type(e).__name__}")
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
@@ -72,7 +80,7 @@ class GenerateWeeklyDigestRequest(BaseModel):
 
 @router.post("/generate-weekly-digest")
 async def generate_weekly_digest(request: GenerateWeeklyDigestRequest, db: Session = Depends(get_db)):
-    logger.info("Received generate-weekly-digest request", extra={"sync_token": request.sync_token})
+    logger.info("Received generate-weekly-digest request")
     user = db.query(UserProfile).filter(UserProfile.sync_token == request.sync_token).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -112,14 +120,14 @@ async def generate_weekly_digest(request: GenerateWeeklyDigestRequest, db: Sessi
                 db.commit()
                 
         except Exception as e:
-            print(f"Error generating response: {e}")
+            logger.error(f"Error generating response: {type(e).__name__}")
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 @router.get("/weekly-digests")
-async def get_weekly_digests(sync_token: str, db: Session = Depends(get_db)):
-    logger.info("Received get-weekly-digests request", extra={"sync_token": sync_token})
+async def get_weekly_digests(sync_token: str = Depends(get_sync_token), db: Session = Depends(get_db)):
+    logger.info("Received get-weekly-digests request")
     
     # Verify user ownership and fetch digests
     digests = (

@@ -16,16 +16,15 @@ from schemas import (
     SyncChartsRequest,
     UserProfileSchema
 )
+from models.weekly_digest import WeeklyDigest
+from auth_token import get_sync_token
 from utils import sync_user_profile, logger, get_obj_hash
 
 router = APIRouter()
 
 @router.post("/workouts")
 def sync_workouts(request: SyncWorkoutsRequest, db: Session = Depends(get_db)):
-    logger.info("Received sync workouts request", extra={
-        "sync_token": request.user.sync_token,
-        "request_data": [w.model_dump() for w in request.data]
-    })
+    logger.info("Received sync workouts request")
     user = sync_user_profile(db, request.user)
     
     for w_data in request.data:
@@ -50,10 +49,7 @@ def sync_workouts(request: SyncWorkoutsRequest, db: Session = Depends(get_db)):
 
 @router.post("/goals")
 def sync_goals(request: SyncGoalsRequest, db: Session = Depends(get_db)):
-    logger.info("Received sync goals request", extra={
-        "sync_token": request.user.sync_token,
-        "request_data": [g.model_dump() for g in request.data]
-    })
+    logger.info("Received sync goals request")
     user = sync_user_profile(db, request.user)
     
     for g_data in request.data:
@@ -78,10 +74,7 @@ def sync_goals(request: SyncGoalsRequest, db: Session = Depends(get_db)):
 
 @router.post("/rest-days")
 def sync_rest_days(request: SyncRestDaysRequest, db: Session = Depends(get_db)):
-    logger.info("Received sync rest-days request", extra={
-        "sync_token": request.user.sync_token,
-        "request_data": [rd.model_dump() for rd in request.data]
-    })
+    logger.info("Received sync rest-days request")
     user = sync_user_profile(db, request.user)
     
     for rd_data in request.data:
@@ -106,10 +99,7 @@ def sync_rest_days(request: SyncRestDaysRequest, db: Session = Depends(get_db)):
 
 @router.post("/charts")
 def sync_charts(request: SyncChartsRequest, db: Session = Depends(get_db)):
-    logger.info("Received sync charts request", extra={
-        "sync_token": request.user.sync_token,
-        "request_data": [c.model_dump() for c in request.data]
-    })
+    logger.info("Received sync charts request")
     user = sync_user_profile(db, request.user)
     
     for c_data in request.data:
@@ -134,15 +124,13 @@ def sync_charts(request: SyncChartsRequest, db: Session = Depends(get_db)):
 
 @router.post("/user")
 def sync_user(request: UserProfileSchema, db: Session = Depends(get_db)):
-    logger.info("Received sync user request", extra={
-        "sync_token": request.sync_token,
-    })
+    logger.info("Received sync user request")
     user = sync_user_profile(db, request)
     return {"status": "success"}
 
 @router.delete("/delete-user-data")
-def delete_user_data(sync_token: str, db: Session = Depends(get_db)):
-    logger.info("Received delete user data request", extra={"sync_token": sync_token})
+def delete_user_data(sync_token: str = Depends(get_sync_token), db: Session = Depends(get_db)):
+    logger.info("Received delete user data request")
     user = db.query(UserProfile).filter(UserProfile.sync_token == sync_token).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -154,6 +142,7 @@ def delete_user_data(sync_token: str, db: Session = Depends(get_db)):
         "charts_deleted": 0,
         "conversation_messages_deleted": 0,
         "conversations_deleted": 0,
+        "weekly_digests_deleted": 0,
         "user_profile_deleted": 0
     }
     
@@ -161,6 +150,8 @@ def delete_user_data(sync_token: str, db: Session = Depends(get_db)):
     stats["rest_days_deleted"] = db.query(RestDay).filter(RestDay.user_sync_token == user.sync_token).delete()
     stats["goals_deleted"] = db.query(Goal).filter(Goal.user_sync_token == user.sync_token).delete()
     stats["charts_deleted"] = db.query(Chart).filter(Chart.user_sync_token == user.sync_token).delete()
+    
+    stats["weekly_digests_deleted"] = db.query(WeeklyDigest).filter(WeeklyDigest.user_sync_token == user.sync_token).delete()
     
     conversation_ids = [c.id for c in db.query(Conversation).filter(Conversation.user_sync_token == user.sync_token).all()]
     if conversation_ids:

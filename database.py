@@ -10,7 +10,9 @@ SQLALCHEMY_DATABASE_URL = os.environ.get("DATABASE_URL")
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL,
     pool_pre_ping=True,
-    pool_recycle=300
+    pool_recycle=300,
+    # Keeps tokens and user data out of error messages and tracebacks
+    hide_parameters=True
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

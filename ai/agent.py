@@ -19,6 +19,7 @@ from .functions import (
     set_goal,
 )
 from utils import logger
+from secure import scrub
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 from langchain_core.tools import StructuredTool
 
@@ -255,21 +256,18 @@ async def generate_conversation_title(message: str, user: Optional[UserProfile] 
         title = extract_text_from_content(response.content).strip()
         return title or "New Chat"
     except Exception as e:
-        logger.error(f"Error generating title: {e}")
+        logger.error(f"Error generating title: {type(e).__name__}")
         return "New Chat"
 
 async def get_or_create_conversation(message: str, user: UserProfile, conversation_id: Optional[str], db: Session, title: str = "") -> Conversation:
     """Finds an existing conversation or creates a new one, generating a title if necessary."""
     if conversation_id:
-        conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+        conversation = db.query(Conversation).filter(
+            Conversation.id == conversation_id,
+            Conversation.user_sync_token == user.sync_token
+        ).first()
         if not conversation:
-            conversation = Conversation(id=conversation_id)
-            conversation.user_sync_token = user.sync_token
-            db.add(conversation)
-            db.commit()
-        else:
-            conversation.user_sync_token = user.sync_token
-            db.commit()
+            raise ValueError("Conversation not found or unauthorized")
     else:
         conversation = Conversation()
         conversation.user_sync_token = user.sync_token
@@ -290,9 +288,11 @@ def load_chat_history_for_langchain(conversation: Conversation, db: Session) -> 
     
     last_tool_calls_map = {}
     
+    token = conversation.user_sync_token
     for msg in db_messages:
+        content = scrub(msg.content, token) or ""
         if msg.role == "user":
-            messages.append(HumanMessage(content=msg.content or ""))
+            messages.append(HumanMessage(content=content))
         elif msg.role == "model":
             if msg.tool_calls:
                 lc_tool_calls = []
@@ -301,19 +301,19 @@ def load_chat_history_for_langchain(conversation: Conversation, db: Session) -> 
                     last_tool_calls_map[tc["name"]] = tc_id
                     lc_tool_calls.append({
                         "name": tc["name"],
-                        "args": tc.get("args", {}),
+                        "args": scrub(tc.get("args", {}), token),
                         "id": tc_id,
                         "type": "tool_call"
                     })
-                messages.append(AIMessage(content=msg.content or "", tool_calls=lc_tool_calls))
+                messages.append(AIMessage(content=content, tool_calls=lc_tool_calls))
             else:
-                messages.append(AIMessage(content=msg.content or ""))
+                messages.append(AIMessage(content=content))
         elif msg.role in ("tool", "function"):
             if msg.tool_results:
                 for idx, tr in enumerate(msg.tool_results):
                     tc_id = last_tool_calls_map.get(tr["name"]) or f"call_fallback_{msg.id}_{idx}"
                     messages.append(ToolMessage(
-                        content=json.dumps(tr["response"]),
+                        content=json.dumps(scrub(tr["response"], token)),
                         name=tr["name"],
                         tool_call_id=tc_id
                     ))
@@ -340,8 +340,6 @@ async def execute_agent_tool(tool_name: str, args: Dict[str, Any], user: UserPro
     import inspect
 
     logger.info("Executing Agent tool", extra={"tool_name": tool_name, "user_id": user.id})
-    print(f"\n--- 🛠️ EXECUTING TOOL: {tool_name} ---")
-    print(f"Arguments: {args}")
 
     tool_mapping = {
         "get_workouts": get_workouts,
@@ -370,8 +368,6 @@ async def execute_agent_tool(tool_name: str, args: Dict[str, Any], user: UserPro
 
         result = await asyncio.to_thread(func, **filtered_args)
         
-    print(f"Result: {result}")
-    print("-" * 40)
     return result
 
 async def ask_agent(message: str, user: UserProfile, conversation: Conversation, db: Session = None, continue_conversation: bool = False):
@@ -399,11 +395,7 @@ async def ask_agent(message: str, user: UserProfile, conversation: Conversation,
     
     while True:
         logger.info("Sending request to Langchain Chat Model", extra={"context_length": len(messages), "conversation_id": conversation.id})
-        print("\n" + "="*50)
         yield f"data: {json.dumps({'type': 'status', 'message': f'Sending request to {user.ai_provider}...'})}\n\n"
-        print(f"📤 SENDING REQUEST TO {user.ai_provider.upper()}")
-        print(f"Payload context length: {len(messages)} item(s)")
-        print("="*50)
         
         # Invoke Langchain model with system prompt as the first message with automatic retry for tool argument generation failures
         max_retries = 2
@@ -420,9 +412,8 @@ async def ask_agent(message: str, user: UserProfile, conversation: Conversation,
                 )
                 if attempt < max_retries and is_recoverable_tool_error:
                     logger.warning(
-                        f"Tool call generation failed (attempt {attempt + 1}/{max_retries + 1}), retrying... Error: {err_msg}"
+                        f"Tool call generation failed (attempt {attempt + 1}/{max_retries + 1}), retrying..."
                     )
-                    print(f"⚠️ Tool call generation failed (attempt {attempt + 1}/{max_retries + 1}), retrying: {err_msg}")
                     await asyncio.sleep(0.5)
                     continue
                 raise
@@ -430,10 +421,6 @@ async def ask_agent(message: str, user: UserProfile, conversation: Conversation,
         if not response.tool_calls:
             text_content = extract_text_from_content(response.content)
             logger.info("Received final text response from Agent", extra={"conversation_id": conversation.id})
-            print("\n" + "="*50)
-            print("✅ RECEIVED FINAL TEXT RESPONSE")
-            print(f"Response: {text_content}")
-            print("="*50 + "\n")
             
             if db:
                 save_conversation_message(conversation.id, "model", db, content=text_content)
@@ -442,12 +429,9 @@ async def ask_agent(message: str, user: UserProfile, conversation: Conversation,
             return
             
         logger.info("Received tool calls from Agent", extra={"conversation_id": conversation.id, "num_calls": len(response.tool_calls)})
-        print("\n" + "="*50)
-        print(f"⚙️ RECEIVED FUNCTION CALL REQUESTS ({len(response.tool_calls)})")
-        print("="*50)
         
         if db:
-            tool_calls_data = [{"name": tc["name"], "args": tc["args"]} for tc in response.tool_calls]
+            tool_calls_data = [{"name": tc["name"], "args": scrub(tc["args"], user.sync_token)} for tc in response.tool_calls]
             save_conversation_message(conversation.id, "model", db, tool_calls=tool_calls_data)
             
         # Append AIMessage with its tool_calls to context history
@@ -456,9 +440,9 @@ async def ask_agent(message: str, user: UserProfile, conversation: Conversation,
         tool_results_data = []
         
         for tc in response.tool_calls:
-            yield f"data: {json.dumps({'type': 'tool_call', 'tool': tc['name'], 'args': tc['args']})}\n\n"
+            yield f"data: {json.dumps({'type': 'tool_call', 'tool': tc['name'], 'args': scrub(tc['args'], user.sync_token)})}\n\n"
             
-            result = await execute_agent_tool(tc["name"], tc["args"], user)
+            result = scrub(await execute_agent_tool(tc["name"], tc["args"], user), user.sync_token)
             
             yield f"data: {json.dumps({'type': 'tool_result', 'tool': tc['name'], 'result': result})}\n\n"
             

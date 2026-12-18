@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.18.4",
     "axiom-py>=0.10.0",
+    "cryptography>=46.0.5",
     "fastapi[standard]>=0.129.1",
     "google-genai>=1.64.0",
     "langchain>=1.3.14",
@@ -22,4 +23,10 @@ dependencies = [
     "sqladmin>=0.23.0",
     "sqlalchemy>=2.0.46",
     "wtforms>=3.1.2",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=8",
 ]

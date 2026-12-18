@@ -5,13 +5,14 @@ from database import get_db
 from models.user_profile import UserProfile
 from models.conversation import Conversation
 
+from auth_token import get_sync_token
+from secure import scrub
 from utils import logger
 
 router = APIRouter()
 
 @router.get("/")
-def get_conversations(sync_token: str, db: Session = Depends(get_db)):
-    logger.info("Received get conversations request", extra={"sync_token": sync_token})
+def get_conversations(sync_token: str = Depends(get_sync_token), db: Session = Depends(get_db)):
     user = db.query(UserProfile).filter(UserProfile.sync_token == sync_token).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -29,8 +30,7 @@ def get_conversations(sync_token: str, db: Session = Depends(get_db)):
     ]
 
 @router.get("/{conversation_id}")
-def get_conversation(conversation_id: str, sync_token: str, db: Session = Depends(get_db)):
-    logger.info("Received get conversation request", extra={"conversation_id": conversation_id, "sync_token": sync_token})
+def get_conversation(conversation_id: str, sync_token: str = Depends(get_sync_token), db: Session = Depends(get_db)):
     user = db.query(UserProfile).filter(UserProfile.sync_token == sync_token).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -41,7 +41,7 @@ def get_conversation(conversation_id: str, sync_token: str, db: Session = Depend
     ).first()
     
     if not conversation:
-        raise HTTPException(status_code=404, detail="Conversation not found or unauthorized")
+        raise HTTPException(status_code=403, detail="Conversation not found or unauthorized")
         
     return {
         "id": conversation.id,
@@ -52,9 +52,9 @@ def get_conversation(conversation_id: str, sync_token: str, db: Session = Depend
             {
                 "id": m.id,
                 "role": m.role,
-                "content": m.content,
-                "tool_calls": m.tool_calls,
-                "tool_results": m.tool_results,
+                "content": scrub(m.content, user.sync_token),
+                "tool_calls": scrub(m.tool_calls, user.sync_token),
+                "tool_results": scrub(m.tool_results, user.sync_token),
                 "created_at": m.created_at
             }
             for m in conversation.messages
@@ -62,18 +62,18 @@ def get_conversation(conversation_id: str, sync_token: str, db: Session = Depend
     }
 
 @router.delete("/{conversation_id}/delete")
-def delete_conversation(conversation_id: str, sync_token: str, db: Session = Depends(get_db)):
-    logger.info("Received delete conversation request", extra={"conversation_id": conversation_id, "sync_token": sync_token})
+def delete_conversation(conversation_id: str, sync_token: str = Depends(get_sync_token), db: Session = Depends(get_db)):
     user = db.query(UserProfile).filter(UserProfile.sync_token == sync_token).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
         
     conversation = db.query(Conversation).filter(
-        Conversation.id == conversation_id
+        Conversation.id == conversation_id,
+        Conversation.user_sync_token == user.sync_token
     ).first()
     
     if not conversation:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(status_code=403, detail="Conversation not found or unauthorized")
         
     db.delete(conversation)
     db.commit()

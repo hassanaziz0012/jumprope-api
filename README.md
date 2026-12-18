@@ -24,3 +24,10 @@ The app works fully offline. This API only powers the optional features, both of
 ## Author
 
 Built by [Hassan Aziz](https://hassandev.me).
+
+## Security
+
+- Set `API_KEY_ENCRYPTION_KEY` (a Fernet key) so AI provider keys are encrypted in the database. Without it they are stored in plain text. Generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Changing or losing it means users have to save their API key again.
+- After setting it, run `python -m scripts.secure_existing_data` (add `--apply` to write) once to clean up older rows.
+- `ENABLE_ADMIN=1` mounts an admin panel with no login. Local use only.
+- Run tests with `uv run pytest`.

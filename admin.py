@@ -18,14 +18,15 @@ class ChartAdmin(ModelView, model=Chart):
 class UserProfileAdmin(ModelView, model=UserProfile):
     column_list = [
         UserProfile.id,
-        UserProfile.sync_token,
         UserProfile.name,
         UserProfile.email,
         UserProfile.ai_enabled,
-        UserProfile.api_key,
         UserProfile.ai_provider,
         UserProfile.ai_model,
     ]
+    column_details_exclude_list = [UserProfile.api_key, UserProfile.password_hash, UserProfile.password_salt]
+    form_excluded_columns = [UserProfile.api_key, UserProfile.password_hash, UserProfile.password_salt]
+    can_export = False
 
 class RestDayAdmin(ModelView, model=RestDay):
     column_list = [RestDay.id, RestDay.user_sync_token, RestDay.date, RestDay.created_at]

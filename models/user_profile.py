@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Integer, String, Boolean, DateTime
 from sqlalchemy.sql import func
 from .base import Base
+from secure import EncryptedString
 
 class UserProfile(Base):
     __tablename__ = "user_profile"
@@ -12,7 +13,7 @@ class UserProfile(Base):
     email = Column(String, nullable=True)
     image = Column(String, nullable=True)
     ai_enabled = Column(Boolean, default=False)
-    api_key = Column(String, nullable=True)
+    api_key = Column(EncryptedString, nullable=True)
     ai_provider = Column(String, nullable=True)
     ai_model = Column(String, nullable=True)
     password_hash = Column(String, nullable=True)
