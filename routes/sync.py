@@ -19,7 +19,7 @@ from schemas import (
 )
 from models.weekly_digest import WeeklyDigest
 from auth_token import get_sync_token
-from utils import sync_user_profile, logger, get_obj_hash
+from utils import sync_user_profile, logger, get_obj_hash, upsert_record
 
 router = APIRouter()
 
@@ -28,22 +28,9 @@ def sync_workouts(request: SyncWorkoutsRequest, db: Session = Depends(get_db)):
     logger.info("Received sync workouts request")
     user = sync_user_profile(db, request.user)
     
-    for w_data in request.data:
-        obj_hash = get_obj_hash(user.sync_token, w_data.id)
-        workout = db.query(Workout).filter(
-            Workout.sync_id == obj_hash
-        ).first()
-        
-        w_dict = w_data.model_dump()
-        w_dict.pop('id', None)
-        
-        if workout:
-            for key, value in w_dict.items():
-                setattr(workout, key, value)
-        else:
-            workout = Workout(**w_dict, user_sync_token=user.sync_token, sync_id=obj_hash)
-            db.add(workout)
-            
+    for item in request.data:
+        upsert_record(db, Workout, user, item)
+
     db.commit()
     
     return {"status": "success"}
@@ -53,22 +40,9 @@ def sync_goals(request: SyncGoalsRequest, db: Session = Depends(get_db)):
     logger.info("Received sync goals request")
     user = sync_user_profile(db, request.user)
     
-    for g_data in request.data:
-        obj_hash = get_obj_hash(user.sync_token, g_data.id)
-        goal = db.query(Goal).filter(
-            Goal.sync_id == obj_hash
-        ).first()
-        
-        g_dict = g_data.model_dump()
-        g_dict.pop('id', None)
-        
-        if goal:
-            for key, value in g_dict.items():
-                setattr(goal, key, value)
-        else:
-            goal = Goal(**g_dict, user_sync_token=user.sync_token, sync_id=obj_hash)
-            db.add(goal)
-            
+    for item in request.data:
+        upsert_record(db, Goal, user, item)
+
     db.commit()
     
     return {"status": "success"}
@@ -98,22 +72,9 @@ def sync_charts(request: SyncChartsRequest, db: Session = Depends(get_db)):
     logger.info("Received sync charts request")
     user = sync_user_profile(db, request.user)
     
-    for c_data in request.data:
-        obj_hash = get_obj_hash(user.sync_token, c_data.id)
-        chart = db.query(Chart).filter(
-            Chart.sync_id == obj_hash
-        ).first()
-        
-        c_dict = c_data.model_dump()
-        c_dict.pop('id', None)
-        
-        if chart:
-            for key, value in c_dict.items():
-                setattr(chart, key, value)
-        else:
-            chart = Chart(**c_dict, user_sync_token=user.sync_token, sync_id=obj_hash)
-            db.add(chart)
-            
+    for item in request.data:
+        upsert_record(db, Chart, user, item)
+
     db.commit()
     
     return {"status": "success"}
@@ -135,17 +96,19 @@ def sync_deletions(
     if not db.query(UserProfile.id).filter(UserProfile.sync_token == sync_token).first():
         raise HTTPException(status_code=404, detail="User account not found")
 
-    targets = (
-        (Workout, Workout.sync_id, [get_obj_hash(sync_token, i) for i in request.workouts]),
-        (Chart, Chart.sync_id, [get_obj_hash(sync_token, i) for i in request.charts]),
-        (RestDay, RestDay.date, request.rest_days),
-    )
-    for model, column, values in targets:
-        if values:
-            # The owner filter is what stops one account deleting another's rows
-            db.query(model).filter(
-                model.user_sync_token == sync_token, column.in_(values)
-            ).delete(synchronize_session=False)
+    def by_ids_or_uuids(model, local_ids, uuids):
+        hashes = [get_obj_hash(sync_token, i) for i in local_ids]
+        return model.sync_id.in_(hashes) | model.uuid.in_(uuids)
+
+    # The owner filter is what stops one account deleting another's rows
+    for model, condition in (
+        (Workout, by_ids_or_uuids(Workout, request.workouts, request.workout_uuids)),
+        (Chart, by_ids_or_uuids(Chart, request.charts, request.chart_uuids)),
+        (RestDay, RestDay.date.in_(request.rest_days)),
+    ):
+        db.query(model).filter(
+            model.user_sync_token == sync_token, condition
+        ).delete(synchronize_session=False)
 
     db.commit()
 

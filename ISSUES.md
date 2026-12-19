@@ -6,6 +6,13 @@ Ranked by severity and return on effort. IDs are stable: say "fix API-1 to API-4
 
 Verification: I read all Python source. `uv run pytest` passes (16 tests). I confirmed each finding by reading the code and, for the cross-repo ones, the app code that calls it. I did not run anything against a live database or AI provider.
 
+## Status (2026-12-19 fix round, branch `claude/sleepy-cori-d8lvwn`)
+- **Fixed:** API-1, API-2 (server side; uuid identity with legacy-hash fallback), API-3, API-4, API-5, API-6, API-7 (1 digest/day), API-8 (token rotation + rate limiting), API-9, API-10, API-11.
+- **Fully fixed:** API-13 (`package.json`/`bun.lock` removed; unused `sync_id` columns dropped).
+- **Partly fixed:** API-14 (sync DB work on the event loop is not changed; fine on Vercel).
+- **Deferred by decision:** API-12 (legacy `sync_token` query param kept for now).
+- **Before deploying:** run `alembic upgrade head` (migrations `c41d9e7a2b60` and `e5a8b3c1d9f2`). It fails with a clear error if duplicate emails exist. Verify the new `AVAILABLE_MODELS` ids against each provider.
+
 ---
 
 ## API-1 — The profile sync lets a phone overwrite the account's email, which can lock people out

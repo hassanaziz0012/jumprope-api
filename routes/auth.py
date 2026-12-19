@@ -2,14 +2,59 @@ import hashlib
 import hmac
 import secrets
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from database import get_db
 from models.user_profile import UserProfile
-from schemas import SignUpRequest, SignInRequest, ChangePasswordRequest, AuthResponse
+from models.weekly_digest import WeeklyDigest
+from models.auth_attempt import AuthAttempt
+from schemas import SignUpRequest, SignInRequest, ChangePasswordRequest, AuthResponse, ChangePasswordResponse
 from utils import logger
 
 router = APIRouter()
+
+ATTEMPT_WINDOW = timedelta(minutes=15)
+MAX_FAILED_PER_EMAIL = 10
+MAX_FAILED_PER_IP = 30
+TOO_MANY = "Too many attempts. Try again later."
+
+
+def client_ip(request: Request) -> str:
+    """Caller IP: Vercel's forwarded headers first, then the socket address."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded.strip():
+        return forwarded.split(",")[0].strip()
+    real = request.headers.get("x-real-ip", "").strip()
+    if real:
+        return real
+    return request.client.host if request.client else "unknown"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def check_rate_limit(db: Session, email: str, ip: str) -> None:
+    """Raises 429 when this email or IP has too many recent failed attempts."""
+    since = _now() - ATTEMPT_WINDOW
+    db.query(AuthAttempt).filter(AuthAttempt.created_at < since).delete(synchronize_session=False)
+    db.commit()
+    for key, limit in ((f"email:{email}", MAX_FAILED_PER_EMAIL), (f"ip:{ip}", MAX_FAILED_PER_IP)):
+        count = db.query(AuthAttempt).filter(AuthAttempt.key == key, AuthAttempt.created_at >= since).count()
+        if count >= limit:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=TOO_MANY)
+
+
+def record_failure(db: Session, email: str, ip: str) -> None:
+    db.add(AuthAttempt(key=f"email:{email}"))
+    db.add(AuthAttempt(key=f"ip:{ip}"))
+    db.commit()
+
+
+def clear_email_failures(db: Session, email: str) -> None:
+    db.query(AuthAttempt).filter(AuthAttempt.key == f"email:{email}").delete(synchronize_session=False)
+    db.commit()
 
 def hash_password(password: str, salt_hex: str = None) -> tuple[str, str]:
     """
@@ -67,7 +112,8 @@ def sign_up(request: SignUpRequest, db: Session = Depends(get_db)):
 
     # Hash password with a fresh random salt
     pwd_hash, pwd_salt = hash_password(request.password)
-    sync_token = request.sync_token or str(uuid.uuid4())
+    # Always server-generated; a token sent by old app versions is ignored
+    sync_token = str(uuid.uuid4())
 
     new_user = UserProfile(
         name=request.name.strip(),
@@ -93,7 +139,7 @@ def sign_up(request: SignUpRequest, db: Session = Depends(get_db)):
     )
 
 @router.post("/signin", response_model=AuthResponse)
-def sign_in(request: SignInRequest, db: Session = Depends(get_db)):
+def sign_in(request: SignInRequest, http_request: Request, db: Session = Depends(get_db)):
     email_clean = request.email.strip().lower()
     if not email_clean or not request.password:
         raise HTTPException(
@@ -101,8 +147,12 @@ def sign_in(request: SignInRequest, db: Session = Depends(get_db)):
             detail="Email and password are required."
         )
 
+    ip = client_ip(http_request)
+    check_rate_limit(db, email_clean, ip)
+
     user = db.query(UserProfile).filter(UserProfile.email == email_clean).first()
     if not user or not user.password_hash or not user.password_salt:
+        record_failure(db, email_clean, ip)
         logger.info("Sign in attempt failed: unknown account.")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -110,12 +160,14 @@ def sign_in(request: SignInRequest, db: Session = Depends(get_db)):
         )
 
     if not verify_password(request.password, user.password_hash, user.password_salt):
+        record_failure(db, email_clean, ip)
         logger.info(f"Sign in attempt failed (invalid password) for user {user.id}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password."
         )
 
+    clear_email_failures(db, email_clean)
     logger.info(f"User signed in successfully: user {user.id}")
 
     return AuthResponse(
@@ -126,8 +178,8 @@ def sign_in(request: SignInRequest, db: Session = Depends(get_db)):
         ai_enabled=user.ai_enabled or False,
     )
 
-@router.post("/change-password")
-def change_password(request: ChangePasswordRequest, db: Session = Depends(get_db)):
+@router.post("/change-password", response_model=ChangePasswordResponse)
+def change_password(request: ChangePasswordRequest, http_request: Request, db: Session = Depends(get_db)):
     email_clean = request.email.strip().lower()
     if not email_clean or not request.current_password or not request.new_password:
         raise HTTPException(
@@ -141,8 +193,12 @@ def change_password(request: ChangePasswordRequest, db: Session = Depends(get_db
             detail="New password must be at least 8 characters long."
         )
 
+    ip = client_ip(http_request)
+    check_rate_limit(db, email_clean, ip)
+
     user = db.query(UserProfile).filter(UserProfile.email == email_clean).first()
     if not user:
+        record_failure(db, email_clean, ip)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User account not found."
@@ -155,6 +211,7 @@ def change_password(request: ChangePasswordRequest, db: Session = Depends(get_db
         )
 
     if not verify_password(request.current_password, user.password_hash, user.password_salt):
+        record_failure(db, email_clean, ip)
         logger.info(f"Password change failed (incorrect current password) for user {user.id}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -164,9 +221,21 @@ def change_password(request: ChangePasswordRequest, db: Session = Depends(get_db
     new_hash, new_salt = hash_password(request.new_password)
     user.password_hash = new_hash
     user.password_salt = new_salt
+    # Rotating the token signs out every other device (and invalidates any leaked token)
+    old_token = user.sync_token
+    user.sync_token = str(uuid.uuid4())
+    # Child tables with a foreign key follow via ON UPDATE CASCADE; weekly_digest has none
+    db.query(WeeklyDigest).filter(WeeklyDigest.user_sync_token == old_token).update(
+        {"user_sync_token": user.sync_token}, synchronize_session=False
+    )
 
     db.commit()
+    clear_email_failures(db, email_clean)
     logger.info(f"Password updated successfully for user {user.id}")
 
-    return {"status": "success", "message": "Password updated successfully."}
+    return ChangePasswordResponse(
+        status="success",
+        message="Password updated successfully.",
+        sync_token=user.sync_token,
+    )
 

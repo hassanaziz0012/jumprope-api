@@ -24,6 +24,7 @@ if config.config_file_name is not None:
 # for 'autogenerate' support
 from models.base import Base
 import models.workout
+import models.auth_attempt
 import models.chart
 import models.conversation
 import models.goal

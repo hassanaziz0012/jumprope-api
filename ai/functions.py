@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timedelta, date
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from database import SessionLocal
@@ -12,6 +13,18 @@ from typing import Dict, Any, List
 def _tool_error(e: Exception) -> Dict[str, Any]:
     logging.getLogger().error(f"Agent tool failed: {type(e).__name__}")
     return {"error": "The tool could not complete the request. Check the arguments."}
+
+def resolve_tz(name: str = None):
+    """Returns a tzinfo for an IANA name, falling back to UTC."""
+    if name:
+        try:
+            return ZoneInfo(name)
+        except Exception:
+            pass
+    return ZoneInfo("UTC")
+
+def local_today(tz: str = None) -> date:
+    return datetime.now(resolve_tz(tz)).date()
 
 def get_db_session() -> Session:
     return SessionLocal()
@@ -65,7 +78,7 @@ def get_workout_details(user_sync_token: str, workout_id: str) -> Dict[str, Any]
     finally:
         db.close()
 
-def get_streaks(user_sync_token: str) -> Dict[str, Any]:
+def get_streaks(user_sync_token: str, tz: str = None) -> Dict[str, Any]:
     db = get_db_session()
     try:
         workouts = db.query(Workout.date).filter(Workout.user_sync_token == user_sync_token).order_by(Workout.date.asc()).all()
@@ -77,7 +90,7 @@ def get_streaks(user_sync_token: str) -> Dict[str, Any]:
             try:
                 # Rest dates in DB are typically string "YYYY-MM-DD"
                 rest_dates_set.add(datetime.strptime(r[0][:10], "%Y-%m-%d").date())
-            except:
+            except ValueError:
                 pass
                 
         current_streak = 0
@@ -112,7 +125,7 @@ def get_streaks(user_sync_token: str) -> Dict[str, Any]:
                     
             best_streak = max(best_streak, current_temp_streak)
         
-        today = date.today()
+        today = local_today(tz)
         yesterday = today - timedelta(days=1)
         
         if dates[-1] == today or dates[-1] == yesterday:
@@ -139,11 +152,11 @@ def get_streaks(user_sync_token: str) -> Dict[str, Any]:
     finally:
         db.close()
 
-def get_goals(user_sync_token: str) -> Dict[str, Any]:
+def get_goals(user_sync_token: str, tz: str = None) -> Dict[str, Any]:
     db = get_db_session()
     try:
         goals = db.query(Goal).filter(Goal.user_sync_token == user_sync_token).all()
-        today = date.today()
+        today = local_today(tz)
         start_of_week = today - timedelta(days=today.weekday())
         
         workouts_today = db.query(Workout).filter(Workout.user_sync_token == user_sync_token, func.date(Workout.date) == today).all()
@@ -153,7 +166,9 @@ def get_goals(user_sync_token: str) -> Dict[str, Any]:
         skips_week = sum(w.total_skips for w in workouts_week)
         calories_today = sum(w.calories or 0 for w in workouts_today)
         calories_week = sum(w.calories or 0 for w in workouts_week)
-        duration_week = sum(w.duration for w in workouts_week)
+        duration_week_min = sum(w.duration for w in workouts_week) / 60  # app stores weekly_duration in minutes
+        latest_workout = max(workouts_week, key=lambda w: w.date) if workouts_week else None
+        latest_rate = (latest_workout.avg_skips_per_minute or 0) if latest_workout else 0
         workouts_count_week = len(workouts_week)
         
         result = []
@@ -175,9 +190,9 @@ def get_goals(user_sync_token: str) -> Dict[str, Any]:
             if g.weekly_calories is not None:
                 g_data["weekly_calories"] = {"target": g.weekly_calories, "current": calories_week, "progress_percentage": calculate_progress(g.weekly_calories, calories_week)}
             if g.weekly_duration is not None:
-                g_data["weekly_duration"] = {"target": g.weekly_duration, "current": duration_week, "progress_percentage": calculate_progress(g.weekly_duration, duration_week)}
+                g_data["weekly_duration"] = {"target": g.weekly_duration, "current": round(duration_week_min, 1), "progress_percentage": calculate_progress(g.weekly_duration, duration_week_min)}
             if g.skip_rate_goal is not None:
-                avg_rate = (skips_today / len(workouts_today)) if len(workouts_today) > 0 else 0
+                avg_rate = latest_rate  # matches the app: latest workout's skips per minute
                 g_data["skip_rate_goal"] = {"target": g.skip_rate_goal, "current": avg_rate, "progress_percentage": calculate_progress(g.skip_rate_goal, avg_rate)}
                 
             result.append(g_data)
@@ -188,11 +203,11 @@ def get_goals(user_sync_token: str) -> Dict[str, Any]:
     finally:
         db.close()
 
-def get_chart_data(user_sync_token: str, metric: str, chart_type: str, time_range: str) -> Dict[str, Any]:
+def get_chart_data(user_sync_token: str, metric: str, chart_type: str, time_range: str, tz: str = None) -> Dict[str, Any]:
     db = get_db_session()
     try:
         days = int(time_range.replace('d', '')) if time_range.endswith('d') else 7
-        start_date = date.today() - timedelta(days=days)
+        start_date = local_today(tz) - timedelta(days=max(days - 1, 0))
         
         workouts = db.query(Workout).filter(Workout.user_sync_token == user_sync_token, func.date(Workout.date) >= start_date).order_by(Workout.date.asc()).all()
         

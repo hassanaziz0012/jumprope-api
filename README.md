@@ -31,3 +31,7 @@ Built by [Hassan Aziz](https://hassandev.me).
 - After setting it, run `python -m scripts.secure_existing_data` (add `--apply` to write) once to clean up older rows.
 - `ENABLE_ADMIN=1` mounts an admin panel with no login. Local use only.
 - Run tests with `uv run pytest`.
+
+## Deploying
+
+Deploys go through Vercel's git integration. If you need the Vercel CLI, run it with `bunx vercel` (it is not pinned in this repo).
