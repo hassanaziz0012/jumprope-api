@@ -68,7 +68,7 @@ AVAILABLE_MODELS = {
     "claude": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
     "chatgpt": ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
     "gemini": ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview"],
-    "groq": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "minimaxai/minimax-m2.7", "qwen/qwen3.8-27b"],
+    "groq": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
     "grok": ["grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3"],
 }
 
@@ -76,7 +76,7 @@ DEFAULT_MODELS = {
     "claude": "claude-sonnet-5-5",
     "chatgpt": "gpt-6.2-sol",
     "gemini": "gemini-3.8-flash",
-    "groq": "llama-3.3-70b-versatile",
+    "groq": "openai/gpt-oss-120b",
     "grok": "grok-4.7",
 }
 
@@ -104,10 +104,11 @@ def get_llm(user: UserProfile):
 
     if provider_lower == "claude":
         from langchain_anthropic import ChatAnthropic
-        return ChatAnthropic(model=model_name, anthropic_api_key=api_key, temperature=0)
+        # No temperature: current Claude and GPT models reject sampling parameters
+        return ChatAnthropic(model=model_name, anthropic_api_key=api_key)
     if provider_lower == "chatgpt":
         from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model=model_name, openai_api_key=api_key, temperature=0)
+        return ChatOpenAI(model=model_name, openai_api_key=api_key)
     if provider_lower == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
         return ChatGoogleGenerativeAI(model=model_name, google_api_key=api_key, temperature=0)
