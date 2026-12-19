@@ -14,7 +14,7 @@ class Conversation(Base):
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     sync_id = Column(String, nullable=True)
     title = Column(String, nullable=True, default="New Chat")
-    user_sync_token = Column(String, ForeignKey("user_profile.sync_token", ondelete="CASCADE"), nullable=True)
+    user_sync_token = Column(String, ForeignKey("user_profile.sync_token", ondelete="CASCADE", onupdate="CASCADE"), nullable=True)
     
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     updated_at = Column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())

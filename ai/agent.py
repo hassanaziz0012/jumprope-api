@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
@@ -8,41 +9,36 @@ from pydantic import BaseModel, Field
 from models.conversation import Conversation, ConversationMessage
 from models.user_profile import UserProfile
 from .prompts import SYSTEM_PROMPT, TITLES_SYSTEM_PROMPT
-from .functions import (
-    get_workouts,
-    get_workout_details,
-    get_streaks,
-    get_goals,
-    get_chart_data,
-    create_workout,
-    mark_rest_day,
-    set_goal,
-)
+from . import functions as fn
 from utils import logger
 from secure import scrub
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
-from langchain_core.tools import StructuredTool
 
-# Tool parameter schema definitions using Pydantic BaseModel
-class GetWorkoutsInput(BaseModel):
+# Tool schemas. bind_tools accepts Pydantic classes directly: the class name is the tool name
+# and the docstring is its description.
+class get_workouts(BaseModel):
+    """Fetch all workouts within a given date range."""
     date_from: str = Field(description="The start date for the date range.")
     date_to: str = Field(description="The end date for the date range.")
 
-class GetWorkoutDetailsInput(BaseModel):
+class get_workout_details(BaseModel):
+    """Get the full details for one specific workout."""
     workout_id: str = Field(description="The ID of the workout to retrieve details for.")
 
-class GetStreaksInput(BaseModel):
-    pass
+class get_streaks(BaseModel):
+    """Get the current streak, the best streak, and the rest days."""
 
-class GetGoalsInput(BaseModel):
-    pass
+class get_goals(BaseModel):
+    """Get an array of goals with their progress percentage."""
 
-class GetChartDataInput(BaseModel):
+class get_chart_data(BaseModel):
+    """Get the aggregated data series for charting workout metrics."""
     metric: str = Field(description="The metric to display on the chart. Must be one of: totalSkips, avgSkipsPerMin, calories, trips")
     chart_type: str = Field(description="The type of chart to display. Must be one of: bar, area")
     time_range: str = Field(description="The time range for the chart data. Must be one of: 7d, 30d, 90d")
 
-class CreateWorkoutInput(BaseModel):
+class create_workout(BaseModel):
+    """Create a new workout for the user based on provided metrics."""
     duration: int = Field(description="Duration of the workout in seconds.")
     total_skips: int = Field(description="Total number of skips during the workout.")
     date: Optional[str] = Field(None, description="Optional date of the workout in ISO format. Leave empty for the current date/time.")
@@ -53,175 +49,73 @@ class CreateWorkoutInput(BaseModel):
     heart_rate_max: Optional[int] = Field(None, description="Optional maximum heart rate.")
     notes: Optional[str] = Field(None, description="Optional textual notes.")
 
-class MarkRestDayInput(BaseModel):
+class mark_rest_day(BaseModel):
+    """Mark a specific date as a rest day."""
     date: str = Field(description="The date to mark as a rest day in 'YYYY-MM-DD' format.")
 
-class SetGoalInput(BaseModel):
+class set_goal(BaseModel):
+    """Set a specific goal for the user."""
     name: str = Field(description="The name of the goal to set. Must be one of: daily_skips, weekly_skips, weekly_workouts, daily_calories, weekly_calories, weekly_duration, skip_rate_goal")
     value: float = Field(description="The value to set the goal to.")
 
-def dummy_tool_func():
-    pass
+TOOL_SCHEMAS = [get_workouts, get_workout_details, get_streaks, get_goals, get_chart_data, create_workout, mark_rest_day, set_goal]
 
-# Langchain tool definitions wrapping schemas
-langchain_tools = [
-    StructuredTool.from_function(
-        func=dummy_tool_func,
-        name="get_workouts",
-        description="Fetch all workouts within a given date range.",
-        args_schema=GetWorkoutsInput
-    ),
-    StructuredTool.from_function(
-        func=dummy_tool_func,
-        name="get_workout_details",
-        description="Get the full details for one specific workout.",
-        args_schema=GetWorkoutDetailsInput
-    ),
-    StructuredTool.from_function(
-        func=dummy_tool_func,
-        name="get_streaks",
-        description="Get the current streak, the best streak, and the rest days.",
-        args_schema=GetStreaksInput
-    ),
-    StructuredTool.from_function(
-        func=dummy_tool_func,
-        name="get_goals",
-        description="Get an array of goals with their progress percentage.",
-        args_schema=GetGoalsInput
-    ),
-    StructuredTool.from_function(
-        func=dummy_tool_func,
-        name="get_chart_data",
-        description="Get the aggregated data series for charting workout metrics.",
-        args_schema=GetChartDataInput
-    ),
-    StructuredTool.from_function(
-        func=dummy_tool_func,
-        name="create_workout",
-        description="Create a new workout for the user based on provided metrics.",
-        args_schema=CreateWorkoutInput
-    ),
-    StructuredTool.from_function(
-        func=dummy_tool_func,
-        name="mark_rest_day",
-        description="Mark a specific date as a rest day.",
-        args_schema=MarkRestDayInput
-    ),
-    StructuredTool.from_function(
-        func=dummy_tool_func,
-        name="set_goal",
-        description="Set a specific goal for the user.",
-        args_schema=SetGoalInput
-    )
-]
+WRITE_TOOLS = ("create_workout", "mark_rest_day", "set_goal")
 
+# Single source of truth for the model ids offered to users. Ids are passed straight to the
+# provider. Verified against each provider's model docs on 2026-12-19.
 AVAILABLE_MODELS = {
-    "claude": [
-        "claude-sonnet-5",
-        "claude-opus-4-8",
-        "claude-sonnet-4-6",
-        "claude-3-7-sonnet-latest"
-    ],
-    "chatgpt": [
-        "gpt-4o",
-        "gpt-4o-mini",
-        "gpt-03-mini",
-        "gpt-5.5",
-        "gpt-5.4",
-        "gpt-5.4-mini"
-    ],
-    "gemini": [
-        "gemini-1.5-flash",
-        "gemini-2.5-flash",
-        "gemini-3.5-flash",
-        "gemini-3.1-flash-lite",
-        "gemini-3.1-pro-preview",
-        "gemini-3-flash-preview",
-        "gemini-2.5-pro",
-        "gemma-4-31b"
-    ],
-    "groq": [
-        "llama-3.3-70b-versatile",
-        "openai/gpt-oss-20b",
-        "openai/gpt-oss-120b",
-        "minimaxai/minimax-m2.7",
-        "qwen/qwen3.6-27b"
-    ],
-    "grok": [
-        "grok-2-latest",
-        "grok-4.5",
-        "grok-4.3"
-    ]
+    "claude": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
+    "chatgpt": ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
+    "gemini": ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview"],
+    "groq": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "minimaxai/minimax-m2.7", "qwen/qwen3.8-27b"],
+    "grok": ["grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3"],
 }
+
+DEFAULT_MODELS = {
+    "claude": "claude-sonnet-5-5",
+    "chatgpt": "gpt-6.2-sol",
+    "gemini": "gemini-3.8-flash",
+    "groq": "llama-3.3-70b-versatile",
+    "grok": "grok-4.7",
+}
+
+def resolve_model(provider: str, model: Optional[str]) -> str:
+    """Returns the chosen model id, or the provider default if it is empty or no longer offered
+    (for example an id stored from an older version of the list)."""
+    if model and model in AVAILABLE_MODELS.get(provider, []):
+        return model
+    return DEFAULT_MODELS[provider]
 
 def get_llm(user: UserProfile):
     """Instantiates the correct Langchain Chat Model based on user's provider and selected model."""
     provider = user.ai_provider
     api_key = user.api_key
-    model = user.ai_model
-    
+
     if not provider or not provider.strip():
         raise ValueError("AI provider is not configured for the user profile.")
     if not api_key or not api_key.strip():
         raise ValueError("API key is not configured for the user profile.")
-        
+
     provider_lower = provider.lower().strip()
-    
+    if provider_lower not in DEFAULT_MODELS:
+        raise ValueError(f"Unsupported AI provider: {provider}")
+    model_name = resolve_model(provider_lower, user.ai_model)
+
     if provider_lower == "claude":
-        # Options: claude-sonnet-5, claude-opus-4-8, claude-sonnet-4-6, claude-3-7-sonnet-latest
-        model_name = model if model else "claude-sonnet-5"
-        
-        mapping = {
-            "claude-sonnet-5": "claude-3-5-sonnet-latest",
-            "claude-opus-4-8": "claude-3-opus-20240229",
-            "claude-sonnet-4-6": "claude-3-5-sonnet-20240620",
-            "claude-3-7-sonnet-latest": "claude-3-7-sonnet-latest",
-        }
-        actual_model = mapping.get(model_name, model_name)
-        
         from langchain_anthropic import ChatAnthropic
-        return ChatAnthropic(model=actual_model, anthropic_api_key=api_key, temperature=0)
-        
-    elif provider_lower == "chatgpt":
-        # Options: gpt-4o, gpt-4o-mini, gpt-03-mini, gpt-5.5, gpt-5.4, gpt-5.4-mini
-        model_name = model if model else "gpt-4o"
-        
-        mapping = {
-            "gpt-03-mini": "o3-mini",
-        }
-        actual_model = mapping.get(model_name, model_name)
-        
+        return ChatAnthropic(model=model_name, anthropic_api_key=api_key, temperature=0)
+    if provider_lower == "chatgpt":
         from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model=actual_model, openai_api_key=api_key, temperature=0)
-        
-    elif provider_lower == "gemini":
-        # Options: gemma-4-31b, gemini-2.5-flash, gemini-3.5-flash, gemini-3.1-flash-lite, gemini-3.1-pro-preview, gemini-3-flash-preview, gemini-2.5-pro
-        model_name = model if model else "gemini-1.5-flash"
-        
-        mapping = {
-            "gemma-4-31b": "gemma-2-27b-it", # Fallback or pass exactly
-        }
-        actual_model = mapping.get(model_name, model_name)
-        
+        return ChatOpenAI(model=model_name, openai_api_key=api_key, temperature=0)
+    if provider_lower == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
-        return ChatGoogleGenerativeAI(model=actual_model, google_api_key=api_key, temperature=0)
-        
-    elif provider_lower == "groq":
-        # Options: openai/gpt-oss-20b, openai/gpt-oss-120b, llama-3.3-70b-versatile, minimaxai/minimax-m2.7, qwen/qwen3.6-27b
-        model_name = model if model else "llama-3.3-70b-versatile"
-        
+        return ChatGoogleGenerativeAI(model=model_name, google_api_key=api_key, temperature=0)
+    if provider_lower == "groq":
         from langchain_groq import ChatGroq
         return ChatGroq(model=model_name, api_key=api_key, temperature=0)
-        
-    elif provider_lower == "grok":
-        # Options: grok-4.5, grok-4.3
-        model_name = model if model else "grok-2-latest"
-        
-        from langchain_xai import ChatXAI
-        return ChatXAI(model=model_name, xai_api_key=api_key, temperature=0)
-        
-    else:
-        raise ValueError(f"Unsupported AI provider: {provider}")
+    from langchain_xai import ChatXAI
+    return ChatXAI(model=model_name, xai_api_key=api_key, temperature=0)
 
 def extract_text_from_content(content: Any) -> str:
     """Extracts a plain string from Langchain message content (which may be a str or list of dicts/strings)."""
@@ -282,12 +176,16 @@ async def get_or_create_conversation(message: str, user: UserProfile, conversati
     return conversation
 
 def load_chat_history_for_langchain(conversation: Conversation, db: Session) -> List[Any]:
-    """Loads a conversation's messages from the database and formats them for the Langchain model."""
+    """Loads a conversation's messages from the database and formats them for the Langchain model.
+
+    Tool results are paired to tool calls by the stored tool call id; older rows without ids are
+    paired by name within the preceding model turn, so repeated calls to one tool still match.
+    """
     messages = []
-    db_messages = db.query(ConversationMessage).filter(ConversationMessage.conversation_id == conversation.id).order_by(ConversationMessage.created_at).all()
-    
-    last_tool_calls_map = {}
-    
+    db_messages = db.query(ConversationMessage).filter(ConversationMessage.conversation_id == conversation.id).order_by(ConversationMessage.created_at, ConversationMessage.id).all()
+
+    unmatched = []  # [(id, name)] of calls in the latest model turn still awaiting a result
+
     token = conversation.user_sync_token
     for msg in db_messages:
         content = scrub(msg.content, token) or ""
@@ -296,9 +194,10 @@ def load_chat_history_for_langchain(conversation: Conversation, db: Session) -> 
         elif msg.role == "model":
             if msg.tool_calls:
                 lc_tool_calls = []
+                unmatched = []
                 for idx, tc in enumerate(msg.tool_calls):
-                    tc_id = f"call_{msg.id}_{idx}"
-                    last_tool_calls_map[tc["name"]] = tc_id
+                    tc_id = tc.get("id") or f"call_{msg.id}_{idx}"
+                    unmatched.append((tc_id, tc["name"]))
                     lc_tool_calls.append({
                         "name": tc["name"],
                         "args": scrub(tc.get("args", {}), token),
@@ -309,15 +208,46 @@ def load_chat_history_for_langchain(conversation: Conversation, db: Session) -> 
             else:
                 messages.append(AIMessage(content=content))
         elif msg.role in ("tool", "function"):
-            if msg.tool_results:
-                for idx, tr in enumerate(msg.tool_results):
-                    tc_id = last_tool_calls_map.get(tr["name"]) or f"call_fallback_{msg.id}_{idx}"
-                    messages.append(ToolMessage(
-                        content=json.dumps(scrub(tr["response"], token)),
-                        name=tr["name"],
-                        tool_call_id=tc_id
-                    ))
+            for idx, tr in enumerate(msg.tool_results or []):
+                tc_id = tr.get("tool_call_id")
+                if tc_id:
+                    unmatched = [u for u in unmatched if u[0] != tc_id]
+                else:
+                    match = next((u for u in unmatched if u[1] == tr["name"]), None)
+                    if match:
+                        unmatched.remove(match)
+                        tc_id = match[0]
+                    else:
+                        tc_id = f"call_fallback_{msg.id}_{idx}"
+                messages.append(ToolMessage(
+                    content=json.dumps(scrub(tr["response"], token)),
+                    name=tr["name"],
+                    tool_call_id=tc_id
+                ))
     return messages
+
+def apply_tool_decisions(conversation: Conversation, db: Session, decisions: List[Dict[str, Any]]) -> None:
+    """Rewrites stored pending write-tool results to approved/rejected, by tool_call_id."""
+    by_id = {d["tool_call_id"]: bool(d["approved"]) for d in decisions}
+    if not by_id:
+        return
+    rows = db.query(ConversationMessage).filter(
+        ConversationMessage.conversation_id == conversation.id,
+        ConversationMessage.role.in_(("tool", "function")),
+    ).all()
+    for row in rows:
+        results = row.tool_results or []
+        changed = False
+        updated = []
+        for tr in results:
+            resp = tr.get("response")
+            if tr.get("tool_call_id") in by_id and isinstance(resp, dict) and resp.get("status") == "pending_approval":
+                tr = {**tr, "response": {**resp, "status": "approved" if by_id[tr["tool_call_id"]] else "rejected"}}
+                changed = True
+            updated.append(tr)
+        if changed:
+            row.tool_results = updated  # reassign so SQLAlchemy sees the JSON change
+    db.commit()
 
 def save_conversation_message(conversation_id: str, role: str, db: Session, content: Any = None, tool_calls: list = None, tool_results: list = None) -> ConversationMessage:
     """Helper to save a message to the database."""
@@ -335,68 +265,95 @@ def save_conversation_message(conversation_id: str, role: str, db: Session, cont
     db.commit()
     return msg
 
-async def execute_agent_tool(tool_name: str, args: Dict[str, Any], user: UserProfile):
-    """Executes a single requested tool and returns the result."""
+async def execute_agent_tool(tool_name: str, args: Dict[str, Any], user: UserProfile, tz: Optional[str] = None):
+    """Executes a single requested tool and returns the result.
+
+    Write tools do not change anything server-side: the result is a pending-approval preview that
+    the app applies locally once the user approves it.
+    """
     import inspect
 
     logger.info("Executing Agent tool", extra={"tool_name": tool_name, "user_id": user.id})
 
     tool_mapping = {
-        "get_workouts": get_workouts,
-        "get_workout_details": get_workout_details,
-        "get_streaks": get_streaks,
-        "get_goals": get_goals,
-        "get_chart_data": get_chart_data,
-        "create_workout": create_workout,
-        "mark_rest_day": mark_rest_day,
-        "set_goal": set_goal,
+        "get_workouts": fn.get_workouts,
+        "get_workout_details": fn.get_workout_details,
+        "get_streaks": fn.get_streaks,
+        "get_goals": fn.get_goals,
+        "get_chart_data": fn.get_chart_data,
+        "create_workout": fn.create_workout,
+        "mark_rest_day": fn.mark_rest_day,
+        "set_goal": fn.set_goal,
     }
 
     func = tool_mapping.get(tool_name)
     if not func:
-        result = {"error": f"Unknown function: {tool_name}"}
-    else:
-        args_dict = dict(args)
-        args_dict["user_sync_token"] = user.sync_token
+        return {"error": f"Unknown function: {tool_name}"}
 
-        # Filter args_dict to only include arguments that match the target function's signature
-        sig = inspect.signature(func)
-        filtered_args = {
-            k: v for k, v in args_dict.items()
-            if k in sig.parameters
-        }
+    args_dict = dict(args)
+    args_dict["user_sync_token"] = user.sync_token
+    args_dict["tz"] = tz
 
-        result = await asyncio.to_thread(func, **filtered_args)
-        
+    # Filter args_dict to only include arguments that match the target function's signature
+    sig = inspect.signature(func)
+    filtered_args = {k: v for k, v in args_dict.items() if k in sig.parameters}
+
+    result = await asyncio.to_thread(func, **filtered_args)
+    if tool_name in WRITE_TOOLS and "error" not in result:
+        result = {"status": "pending_approval", **result}
     return result
 
-async def ask_agent(message: str, user: UserProfile, conversation: Conversation, db: Session = None, continue_conversation: bool = False):
+def friendly_error(e: Exception) -> str:
+    """Maps provider/internal exceptions to a message that is safe to show the user."""
+    text = f"{type(e).__name__} {e}".lower()
+    if isinstance(e, ValueError) and "not configured" in str(e).lower():
+        return str(e)
+    if any(k in text for k in ("401", "403", "authentication", "invalid api key", "invalid x-api-key", "api key not valid", "permission", "unauthorized", "incorrect api key")):
+        return "The AI provider rejected your API key. Check it in Models & API Keys."
+    if any(k in text for k in ("429", "rate limit", "ratelimit", "quota", "insufficient", "credit", "billing", "resource_exhausted")):
+        return "The AI provider reported a rate limit or quota problem. Check your provider account and try again later."
+    if any(k in text for k in ("404", "not found", "model_not_found", "does not exist", "no longer available")):
+        return "The selected AI model is not available. Pick another model in Models & API Keys."
+    if any(k in text for k in ("timeout", "timed out", "connection", "unavailable", "overloaded", "503", "502", "500")):
+        return "Could not reach the AI provider. Please try again."
+    return "Something went wrong while generating a response. Please try again."
+
+def _local_now(tz: Optional[str]) -> datetime:
+    try:
+        return datetime.now(ZoneInfo(tz)) if tz else datetime.now(ZoneInfo("UTC"))
+    except Exception:
+        return datetime.now(ZoneInfo("UTC"))
+
+async def ask_agent(message: str, user: UserProfile, conversation: Conversation, db: Session = None, continue_conversation: bool = False, tool_decisions: Optional[List[Dict[str, Any]]] = None, tz: Optional[str] = None):
     """
     Sends a message to the AI agent configured in the user profile using Langchain.
+    Yields structured event dicts; the route serializes them (e.g. to SSE).
     """
     logger.info("Starting up Agent interaction", extra={"conversation_id": conversation.id, "user_id": user.id, "continue": continue_conversation})
-    
+
     llm = get_llm(user)
-    model_with_tools = llm.bind_tools(langchain_tools)
-    
+    model_with_tools = llm.bind_tools(TOOL_SCHEMAS)
+
     messages = []
-    
+
     if db:
+        if tool_decisions:
+            apply_tool_decisions(conversation, db, tool_decisions)
         messages = load_chat_history_for_langchain(conversation, db)
         if not continue_conversation:
             save_conversation_message(conversation.id, "user", db, content=message)
-            
+
     if not continue_conversation:
         messages.append(HumanMessage(content=message))
-        
+
     system_message = SystemMessage(
-        content=SYSTEM_PROMPT.format(now=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        content=SYSTEM_PROMPT.format(now=_local_now(tz).strftime("%Y-%m-%d %H:%M:%S"))
     )
-    
+
     while True:
         logger.info("Sending request to Langchain Chat Model", extra={"context_length": len(messages), "conversation_id": conversation.id})
-        yield f"data: {json.dumps({'type': 'status', 'message': f'Sending request to {user.ai_provider}...'})}\n\n"
-        
+        yield {"type": "status", "message": f"Sending request to {user.ai_provider}..."}
+
         # Invoke Langchain model with system prompt as the first message with automatic retry for tool argument generation failures
         max_retries = 2
         for attempt in range(max_retries + 1):
@@ -417,48 +374,48 @@ async def ask_agent(message: str, user: UserProfile, conversation: Conversation,
                     await asyncio.sleep(0.5)
                     continue
                 raise
-        
+
         if not response.tool_calls:
             text_content = extract_text_from_content(response.content)
             logger.info("Received final text response from Agent", extra={"conversation_id": conversation.id})
-            
+
             if db:
                 save_conversation_message(conversation.id, "model", db, content=text_content)
-                
-            yield f"data: {json.dumps({'type': 'final_response', 'text': text_content})}\n\n"
+
+            yield {"type": "final_response", "text": text_content}
             return
-            
+
         logger.info("Received tool calls from Agent", extra={"conversation_id": conversation.id, "num_calls": len(response.tool_calls)})
-        
+
         if db:
-            tool_calls_data = [{"name": tc["name"], "args": scrub(tc["args"], user.sync_token)} for tc in response.tool_calls]
+            tool_calls_data = [{"id": tc["id"], "name": tc["name"], "args": scrub(tc["args"], user.sync_token)} for tc in response.tool_calls]
             save_conversation_message(conversation.id, "model", db, tool_calls=tool_calls_data)
-            
+
         # Append AIMessage with its tool_calls to context history
         messages.append(response)
-        
+
         tool_results_data = []
-        
+
         for tc in response.tool_calls:
-            yield f"data: {json.dumps({'type': 'tool_call', 'tool': tc['name'], 'args': scrub(tc['args'], user.sync_token)})}\n\n"
-            
-            result = scrub(await execute_agent_tool(tc["name"], tc["args"], user), user.sync_token)
-            
-            yield f"data: {json.dumps({'type': 'tool_result', 'tool': tc['name'], 'result': result})}\n\n"
-            
+            yield {"type": "tool_call", "tool": tc["name"], "tool_call_id": tc["id"], "args": scrub(tc["args"], user.sync_token)}
+
+            result = scrub(await execute_agent_tool(tc["name"], tc["args"], user, tz), user.sync_token)
+
+            yield {"type": "tool_result", "tool": tc["name"], "tool_call_id": tc["id"], "result": result}
+
             # Construct a ToolMessage for Langchain
             messages.append(ToolMessage(
                 content=json.dumps(result),
                 name=tc["name"],
                 tool_call_id=tc["id"]
             ))
-            tool_results_data.append({"name": tc["name"], "response": result})
-            
+            tool_results_data.append({"tool_call_id": tc["id"], "name": tc["name"], "response": result})
+
         if db:
             save_conversation_message(conversation.id, "function", db, tool_results=tool_results_data)
-            
+
         # If any write tools were called, finish the request here so the client can handle approval
-        if any(tc["name"] in ["create_workout", "mark_rest_day", "set_goal"] for tc in response.tool_calls):
+        if any(tc["name"] in WRITE_TOOLS for tc in response.tool_calls):
             logger.info("Closing Agent stream after writing operations", extra={"conversation_id": conversation.id})
-            yield f"data: {json.dumps({'type': 'close'})}\n\n"
+            yield {"type": "close"}
             return

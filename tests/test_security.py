@@ -105,7 +105,7 @@ def test_sync_token_stays_away_from_the_ai_provider_and_logs(client, db, make_us
 
 
 def test_model_replies_are_not_logged(client, db, make_user, monkeypatch, capsys, caplog):
-    make_user("alice", ai_provider="Claude", api_key="sk-test")
+    make_user("alice", ai_provider="Claude", api_key="sk-test", ai_enabled=True)
     add_conversation(db, "c1", "alice")
     monkeypatch.setattr(ai.agent, "get_llm", lambda user: FakeModel([AIMessage(content="private reply")]))
     with caplog.at_level(logging.INFO):
