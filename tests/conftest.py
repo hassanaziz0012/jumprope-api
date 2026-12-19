@@ -15,7 +15,7 @@ from app import app
 from database import SessionLocal, engine
 from models.base import Base
 import models.chart, models.conversation, models.goal, models.rest_day  # noqa: E401,F401
-import models.user_profile, models.weekly_digest, models.workout  # noqa: E401,F401
+import models.user_profile, models.weekly_digest, models.workout, models.auth_attempt  # noqa: E401,F401
 
 
 @pytest.fixture
