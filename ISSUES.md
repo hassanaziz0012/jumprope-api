@@ -8,9 +8,10 @@ Verification: I read all Python source. `uv run pytest` passes (16 tests). I con
 
 ## Status (2026-12-19 fix round, branch `claude/sleepy-cori-d8lvwn`)
 - **Fixed:** API-1, API-2 (server side; uuid identity with legacy-hash fallback), API-3, API-4, API-5, API-6, API-7 (1 digest/day), API-8 (token rotation + rate limiting), API-9, API-10, API-11.
-- **Partly fixed:** API-13 (left the `vercel` pin and the unused `sync_id` columns on user_profile/conversation/conversation_message), API-14 (sync DB work on the event loop is not changed; fine on Vercel).
+- **Fully fixed:** API-13 (`package.json`/`bun.lock` removed; unused `sync_id` columns dropped).
+- **Partly fixed:** API-14 (sync DB work on the event loop is not changed; fine on Vercel).
 - **Deferred by decision:** API-12 (legacy `sync_token` query param kept for now).
-- **Before deploying:** run `alembic upgrade head` (migration `c41d9e7a2b60`). It fails with a clear error if duplicate emails exist. Verify the new `AVAILABLE_MODELS` ids against each provider.
+- **Before deploying:** run `alembic upgrade head` (migrations `c41d9e7a2b60` and `e5a8b3c1d9f2`). It fails with a clear error if duplicate emails exist. Verify the new `AVAILABLE_MODELS` ids against each provider.
 
 ---
 
