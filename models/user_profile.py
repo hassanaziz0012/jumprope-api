@@ -9,7 +9,6 @@ class UserProfile(Base):
     __table_args__ = (Index("ix_user_profile_email_lower", text("lower(email)"), unique=True),)
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    sync_id = Column(String, nullable=True)
     sync_token = Column(String, unique=True, index=True, nullable=True)
     name = Column(String, nullable=False)
     email = Column(String, nullable=True)
